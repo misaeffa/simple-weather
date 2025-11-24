@@ -1,0 +1,123 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: weather-bot-postgres
+    environment:
+      POSTGRES_DB: weather
+      POSTGRES_USER: weather_user
+      POSTGRES_PASSWORD: weather_pass
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U weather_user -d weather"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: weather-bot-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  bot:
+    build:
+      context: .
+      dockerfile: ./bot/Dockerfile
+    container_name: weather-bot-bot
+    volumes:
+      - ./bot:/app/bot
+      - ./shared:/app/shared
+    environment:
+      - DATABASE_URL=postgresql://weather_user:weather_pass@postgres:5432/weather
+      - REDIS_URL=redis://redis:6379/0
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  scheduler:
+    build:
+      context: .
+      dockerfile: ./scheduler/Dockerfile
+    container_name: weather-bot-scheduler
+    volumes:
+      - ./scheduler:/app/scheduler
+      - ./shared:/app/shared
+    environment:
+      - DATABASE_URL=postgresql://weather_user:weather_pass@postgres:5432/weather
+      - REDIS_URL=redis://redis:6379/0
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: ./api/Dockerfile
+    container_name: weather-bot-api
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./api:/app/api
+      - ./shared:/app/shared
+    environment:
+      - DATABASE_URL=postgresql://weather_user:weather_pass@postgres:5432/weather
+      - REDIS_URL=redis://redis:6379/0
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  webapp:
+    build:
+      context: ./webapp
+      dockerfile: Dockerfile
+    container_name: weather-bot-webapp
+    volumes:
+      - ./webapp:/app
+      - /app/node_modules
+    environment:
+      - VITE_API_URL=
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:alpine
+    container_name: weather-bot-nginx
+    ports:
+      - "8080:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf
+    depends_on:
+      - webapp
+      - api
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:

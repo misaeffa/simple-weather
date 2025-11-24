@@ -1,0 +1,7 @@
+aiogram
+asyncpg
+redis
+aiohttp
+APScheduler
+python-dotenv
+python-json-logger
